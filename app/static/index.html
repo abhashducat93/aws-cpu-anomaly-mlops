@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AWS EC2 AI Monitoring Dashboard</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #0b1220;
+    color: #e5e7eb;
+}
+header {
+    padding: 22px 30px;
+    background: #111c30;
+    border-bottom: 1px solid #26344d;
+}
+header h1 { margin: 0 0 8px; color: #60a5fa; }
+header p { margin: 0; color: #9ca3af; }
+.container { padding: 25px; max-width: 1400px; margin: auto; }
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(210px,1fr));
+    gap: 18px;
+}
+.card, .panel {
+    background: #152238;
+    border: 1px solid #263852;
+    border-radius: 12px;
+    padding: 22px;
+}
+.card small { color: #9ca3af; }
+.value { font-size: 30px; font-weight: bold; margin-top: 12px; }
+.blue { color: #60a5fa; }
+.green { color: #4ade80; }
+.red { color: #fb7185; }
+.yellow { color: #facc15; }
+.panel { margin-top: 22px; }
+.panel h2 { margin-top: 0; font-size: 19px; }
+.chart-area { height: 320px; }
+table { width: 100%; border-collapse: collapse; }
+th, td {
+    padding: 13px;
+    text-align: left;
+    border-bottom: 1px solid #30415c;
+    font-size: 14px;
+}
+th { color: #93c5fd; }
+.status {
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: bold;
+}
+.normal { background: #14532d; color: #86efac; }
+.anomaly { background: #7f1d1d; color: #fecaca; }
+button {
+    background: #2563eb;
+    color: white;
+    border: 0;
+    padding: 10px 18px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+#message { color: #facc15; margin-top: 12px; }
+.footer { color: #9ca3af; margin-top: 20px; font-size: 12px; }
+</style>
+</head>
+
+<body>
+<header>
+    <h1> AWS EC2 AI Monitoring Dashboard</h1>
+    <p>CloudWatch Metrics | Machine Learning | Isolation Forest</p>
+</header>
+
+<div class="container">
+
+    <div class="cards">
+        <div class="card">
+            <small>Monitored EC2 Instance</small>
+            <div class="value blue" id="instance">Loading...</div>
+        </div>
+        <div class="card">
+            <small>Latest CPU Utilization</small>
+            <div class="value blue" id="cpu">--%</div>
+        </div>
+        <div class="card">
+            <small>ML Anomalies Detected</small>
+            <div class="value red" id="anomalies">--</div>
+        </div>
+        <div class="card">
+            <small>Normal Predictions</small>
+            <div class="value green" id="normal">--</div>
+        </div>
+        <div class="card">
+            <small>Latest CPU Threshold Status</small>
+            <div class="value yellow" id="threshold">--</div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>CPU Utilization History</h2>
+        <div class="chart-area">
+            <canvas id="cpuChart"></canvas>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>AI Anomaly Detection Results</h2>
+        <button onclick="loadDashboard()">Refresh Metrics</button>
+        <p id="message">Loading CloudWatch metrics...</p>
+        <table>
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>CPU Utilization</th>
+                    <th>ML Prediction</th>
+                    <th>80% Threshold</th>
+                </tr>
+            </thead>
+            <tbody id="results"></tbody>
+        </table>
+    </div>
+
+    <div class="footer">
+        Data source: AWS CloudWatch | ML Model: Isolation Forest |
+        Auto refresh: 60 seconds
+    </div>
+</div>
+
+<script>
+let chart;
+
+async function loadDashboard() {
+    const message = document.getElementById("message");
+    message.textContent = "Fetching latest CloudWatch metrics...";
+
+    try {
+        const response = await fetch("/aws/cpu");
+        if (!response.ok) throw new Error("API returned HTTP " + response.status);
+
+        const data = await response.json();
+        const records = data.results || [];
+
+        if (!records.length) throw new Error("No CPU metrics available");
+
+        const latest = records[0];
+        const anomalies = records.filter(
+            x => x.prediction === "Anomaly Detected"
+        ).length;
+        const normal = records.length - anomalies;
+
+        document.getElementById("instance").textContent = data.instance_id;
+        document.getElementById("cpu").textContent =
+            Number(latest.cpu_utilization).toFixed(2) + "%";
+        document.getElementById("anomalies").textContent = anomalies;
+        document.getElementById("normal").textContent = normal;
+
+        document.getElementById("threshold").textContent =
+            latest.cpu_utilization >= 80 ? "HIGH CPU" : "Below 80%";
+
+        const chronological = [...records].reverse();
+
+        const labels = chronological.map(x =>
+            new Date(x.timestamp).toLocaleTimeString()
+        );
+        const values = chronological.map(x => x.cpu_utilization);
+
+        if (chart) chart.destroy();
+
+        chart = new Chart(document.getElementById("cpuChart"), {
+            type: "line",
+            data: {
+                labels,
+                datasets: [{
+                    label: "CPU Utilization (%)",
+                    data: values,
+                    borderColor: "#60a5fa",
+                    backgroundColor: "rgba(96,165,250,0.15)",
+                    fill: true,
+                    tension: 0.3
+                }, {
+                    label: "80% Threshold",
+                    data: labels.map(() => 80),
+                    borderColor: "#fb7185",
+                    borderDash: [6, 5],
+                    pointRadius: 0,
+                    fill: false
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { color: "#cbd5e1" },
+                        grid: { color: "#30415c" }
+                    },
+                    x: {
+                        ticks: { color: "#cbd5e1" },
+                        grid: { color: "#30415c" }
+                    }
+                },
+                plugins: {
+                    legend: { labels: { color: "#e5e7eb" } }
+                }
+            }
+        });
+
+        document.getElementById("results").innerHTML = records.map(x => {
+            const isAnomaly = x.prediction === "Anomaly Detected";
+            const highCpu = x.cpu_utilization >= 80;
+
+            return `<tr>
+                <td>${new Date(x.timestamp).toLocaleString()}</td>
+                <td>${Number(x.cpu_utilization).toFixed(2)}%</td>
+                <td><span class="status ${isAnomaly ? "anomaly" : "normal"}">
+                    ${x.prediction}</span></td>
+                <td>${highCpu ? "HIGH" : "Normal"}</td>
+            </tr>`;
+        }).join("");
+
+        message.textContent =
+            `Showing ${records.length} CloudWatch datapoints. Last updated: ${new Date().toLocaleTimeString()}`;
+
+    } catch (error) {
+        message.textContent = "Dashboard error: " + error.message;
+    }
+}
+
+loadDashboard();
+setInterval(loadDashboard, 60000);
+</script>
+</body>
+</html>
